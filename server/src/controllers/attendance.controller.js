@@ -1,0 +1,162 @@
+const Attendance = require('../models/Attendance');
+const Booking = require('../models/Booking');
+const User = require('../models/User');
+const Subscription = require('../models/Subscription');
+
+// QR check-in: athlete scans their QR code at the gym (or coach scans on their behalf)
+exports.qrCheckIn = async (req, res) => {
+  try {
+    const { qrToken, classId } = req.body;
+
+    const user = await User.findOne({ qrToken });
+    if (!user || !user.isActive) return res.status(404).json({ message: 'Invalid or unrecognized QR token' });
+
+    // Verify active subscription
+    const activeSub = await Subscription.findOne({
+      user: user._id,
+      status: 'active',
+      endDate: { $gte: new Date() },
+      paymentStatus: 'paid',
+    });
+    if (!activeSub) {
+      return res.status(403).json({ message: `${user.name} does not have an active subscription` });
+    }
+
+    let booking = null;
+    if (classId) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+
+      booking = await Booking.findOne({
+        user: user._id,
+        class: classId,
+        classDate: { $gte: today, $lt: tomorrow },
+        status: 'confirmed',
+      });
+
+      if (!booking) {
+        return res.status(404).json({ message: `No confirmed booking found for ${user.name} in this class today` });
+      }
+    }
+
+    const attendance = await Attendance.create({
+      user: user._id,
+      class: classId || undefined,
+      booking: booking?._id,
+      checkInMethod: 'qr',
+      checkedInBy: req.user._id,
+    });
+
+    if (booking) {
+      booking.status = 'attended';
+      await booking.save();
+    }
+
+    await attendance.populate('user', 'name email');
+    res.status(201).json({ message: `${user.name} checked in successfully`, attendance });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+// Manual check-in by coach/admin
+exports.manualCheckIn = async (req, res) => {
+  try {
+    const { userId, classId, notes } = req.body;
+
+    const user = await User.findById(userId);
+    if (!user || !user.isActive) return res.status(404).json({ message: 'User not found' });
+
+    const activeSub = await Subscription.findOne({
+      user: userId,
+      status: 'active',
+      endDate: { $gte: new Date() },
+      paymentStatus: 'paid',
+    });
+    if (!activeSub) {
+      return res.status(403).json({ message: `${user.name} does not have an active subscription` });
+    }
+
+    let booking = null;
+    if (classId) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+
+      booking = await Booking.findOneAndUpdate(
+        { user: userId, class: classId, classDate: { $gte: today, $lt: tomorrow }, status: 'confirmed' },
+        { status: 'attended' },
+        { new: true }
+      );
+    }
+
+    const attendance = await Attendance.create({
+      user: userId,
+      class: classId || undefined,
+      booking: booking?._id,
+      checkInMethod: 'manual',
+      checkedInBy: req.user._id,
+      notes,
+    });
+
+    await attendance.populate('user', 'name email');
+    res.status(201).json({ attendance });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getAttendanceHistory = async (req, res) => {
+  try {
+    const { userId, classId, from, to, page = 1, limit = 30 } = req.query;
+    const filter = {};
+
+    if (userId) filter.user = userId;
+    if (classId) filter.class = classId;
+    if (from || to) {
+      filter.checkInTime = {};
+      if (from) filter.checkInTime.$gte = new Date(from);
+      if (to) filter.checkInTime.$lte = new Date(to);
+    }
+
+    const records = await Attendance.find(filter)
+      .populate('user', 'name email')
+      .populate('class', 'name sport')
+      .populate('checkedInBy', 'name')
+      .skip((page - 1) * limit)
+      .limit(Number(limit))
+      .sort({ checkInTime: -1 });
+
+    const total = await Attendance.countDocuments(filter);
+    res.json({ records, total });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getMyAttendance = async (req, res) => {
+  try {
+    const { from, to, page = 1, limit = 30 } = req.query;
+    const filter = { user: req.user._id };
+
+    if (from || to) {
+      filter.checkInTime = {};
+      if (from) filter.checkInTime.$gte = new Date(from);
+      if (to) filter.checkInTime.$lte = new Date(to);
+    }
+
+    const records = await Attendance.find(filter)
+      .populate('class', 'name sport')
+      .skip((page - 1) * limit)
+      .limit(Number(limit))
+      .sort({ checkInTime: -1 });
+
+    const total = await Attendance.countDocuments(filter);
+    res.json({ records, total });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
