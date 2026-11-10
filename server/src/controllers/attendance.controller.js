@@ -2,14 +2,41 @@ const Attendance = require('../models/Attendance');
 const Booking = require('../models/Booking');
 const User = require('../models/User');
 const Subscription = require('../models/Subscription');
+const { verifyDynamicQrToken } = require('../utils/qrToken');
 
 // QR check-in: athlete scans their QR code at the gym (or coach scans on their behalf)
+// Supports both Anti-Fraud Dynamic TOTP tokens and legacy static tokens
 exports.qrCheckIn = async (req, res) => {
   try {
     const { qrToken, classId } = req.body;
+    if (!qrToken) {
+      return res.status(400).json({ message: 'QR token is required' });
+    }
 
-    const user = await User.findOne({ qrToken });
-    if (!user || !user.isActive) return res.status(404).json({ message: 'Invalid or unrecognized QR token' });
+    let user = null;
+    let verificationType = 'static';
+    let tokenAgeSeconds = null;
+
+    // 1. Check for Anti-Fraud Dynamic QR token
+    if (qrToken.startsWith('gym_totp_v1.')) {
+      const result = verifyDynamicQrToken(qrToken);
+      if (!result.isValid) {
+        return res.status(400).json({
+          message: result.reason || 'Invalid or expired dynamic QR token',
+          antiFraudFailed: true,
+        });
+      }
+      user = await User.findById(result.userId);
+      verificationType = 'dynamic_totp';
+      tokenAgeSeconds = result.ageSeconds;
+    } else {
+      // 2. Fallback to legacy static token
+      user = await User.findOne({ qrToken });
+    }
+
+    if (!user || !user.isActive) {
+      return res.status(404).json({ message: 'Invalid or unrecognized QR token' });
+    }
 
     // Verify active subscription
     const activeSub = await Subscription.findOne({
@@ -47,6 +74,9 @@ exports.qrCheckIn = async (req, res) => {
       booking: booking?._id,
       checkInMethod: 'qr',
       checkedInBy: req.user._id,
+      notes: verificationType === 'dynamic_totp'
+        ? `Anti-Fraud Verified (Live Dynamic TOTP, age: ${tokenAgeSeconds}s)`
+        : 'Legacy Static QR check-in',
     });
 
     if (booking) {
@@ -55,7 +85,12 @@ exports.qrCheckIn = async (req, res) => {
     }
 
     await attendance.populate('user', 'name email');
-    res.status(201).json({ message: `${user.name} checked in successfully`, attendance });
+    res.status(201).json({
+      message: `${user.name} checked in successfully (${verificationType === 'dynamic_totp' ? 'Anti-Fraud Dynamic QR' : 'Static QR'})`,
+      attendance,
+      verificationType,
+      tokenAgeSeconds,
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const ProgressRecord = require('../models/ProgressRecord');
 const Attendance = require('../models/Attendance');
 
@@ -29,26 +30,35 @@ exports.getUserProgress = async (req, res) => {
       .populate('recordedBy', 'name')
       .sort({ date: -1 });
 
+    let userIdObj = null;
+    try {
+      userIdObj = new mongoose.Types.ObjectId(req.params.userId);
+    } catch {
+      userIdObj = null;
+    }
+
     // Compute attendance stats per sport
-    const attendanceStats = await Attendance.aggregate([
-      { $match: { user: records[0]?.user } },
-      {
-        $lookup: {
-          from: 'classes',
-          localField: 'class',
-          foreignField: '_id',
-          as: 'classInfo',
-        },
-      },
-      { $unwind: { path: '$classInfo', preserveNullAndEmptyArrays: true } },
-      {
-        $group: {
-          _id: '$classInfo.sport',
-          totalSessions: { $sum: 1 },
-          lastSession: { $max: '$checkInTime' },
-        },
-      },
-    ]);
+    const attendanceStats = userIdObj
+      ? await Attendance.aggregate([
+          { $match: { user: userIdObj } },
+          {
+            $lookup: {
+              from: 'classes',
+              localField: 'class',
+              foreignField: '_id',
+              as: 'classInfo',
+            },
+          },
+          { $unwind: { path: '$classInfo', preserveNullAndEmptyArrays: true } },
+          {
+            $group: {
+              _id: '$classInfo.sport',
+              totalSessions: { $sum: 1 },
+              lastSession: { $max: '$checkInTime' },
+            },
+          },
+        ])
+      : [];
 
     res.json({ records, attendanceStats });
   } catch (err) {
