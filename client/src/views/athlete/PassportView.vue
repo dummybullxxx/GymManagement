@@ -188,10 +188,49 @@ function onWeightInput() {
   }
 }
 
+const maxDobDate = computed(() => {
+  const d = new Date()
+  d.setFullYear(d.getFullYear() - 4)
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd}`
+})
+
+function getAgeFromDob(dobStr) {
+  if (!dobStr) return null
+  const today = new Date()
+  const birthDate = new Date(dobStr)
+  if (Number.isNaN(birthDate.getTime())) return null
+  let age = today.getFullYear() - birthDate.getFullYear()
+  const m = today.getMonth() - birthDate.getMonth()
+  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--
+  return age
+}
+
 async function savePassport() {
-  saving.value = true
   error.value = ''
   successMsg.value = ''
+
+  if (form.value.phone && !/^\d+$/.test(form.value.phone.trim())) {
+    error.value = 'Phone number must contain numbers only'
+    return
+  }
+
+  if (form.value.emergencyContact?.phone && !/^\d+$/.test(form.value.emergencyContact.phone.trim())) {
+    error.value = 'Emergency phone number must contain numbers only'
+    return
+  }
+
+  if (form.value.dateOfBirth) {
+    const age = getAgeFromDob(form.value.dateOfBirth)
+    if (age === null || age <= 3) {
+      error.value = 'User must be older than 3 years old'
+      return
+    }
+  }
+
+  saving.value = true
 
   try {
     const payload = { ...form.value }
@@ -515,7 +554,11 @@ onMounted(loadPassport)
               <label class="block text-gray-400 text-xs font-medium mb-1.5">Phone Number</label>
               <input
                 v-model="form.phone"
-                placeholder="+84 901 234 567"
+                type="tel"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                @input="form.phone = form.phone.replace(/\D/g, '')"
+                placeholder="0901234567"
                 class="w-full bg-[#222] border border-[#333] text-white rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -525,6 +568,7 @@ onMounted(loadPassport)
               <input
                 type="date"
                 v-model="form.dateOfBirth"
+                :max="maxDobDate"
                 class="w-full bg-[#222] border border-[#333] text-white rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -740,7 +784,11 @@ onMounted(loadPassport)
               <label class="block text-gray-400 text-xs font-medium mb-1.5">Emergency Phone</label>
               <input
                 v-model="form.emergencyContact.phone"
-                placeholder="+84 912 345 678"
+                type="tel"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                @input="form.emergencyContact.phone = form.emergencyContact.phone.replace(/\D/g, '')"
+                placeholder="0912345678"
                 class="w-full bg-[#222] border border-[#333] text-white rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-blue-500"
               />
             </div>

@@ -31,27 +31,27 @@ const messages = ref([
   },
 ])
 
-// Role-specific starter questions
+// Role-specific starter questions (including live MongoDB RAG queries)
 const quickPrompts = computed(() => {
   const role = auth.role || 'athlete'
   if (role === 'admin') {
     return [
-      '📈 How to reduce member churn in month 2?',
-      '💰 Optimal pricing models for combat classes',
-      '🧯 Safety & hygiene checklist for dojos',
+      '📊 Báo cáo tổng quan số lượng hội viên, gói tập & điểm danh hôm nay',
+      '📅 Lịch các lớp học đang hoạt động tại học viện',
+      '📈 Chiến lược giữ chân hội viên trong tháng thứ 2',
     ]
   }
   if (role === 'coach') {
     return [
-      '⏱️ Structure a 60-min BJJ class with sparring',
-      '🛡️ Sparring safety protocols for mixed weights',
-      '📋 Best drills to develop Muay Thai head movement',
+      '📋 Danh sách võ sinh đang hoạt động và cấp đai hiện tại',
+      '📅 Lịch các lớp học và học viên đã đặt lịch (booking)',
+      '⏱️ Thiết kế giáo án 60 phút lớp BJJ / Muay Thai',
     ]
   }
   return [
-    '🥋 How to defend against a guillotine choke?',
-    '🥗 What should I eat 2 hours before hard sparring?',
-    '⚖️ Safe tournament weight cutting guidelines',
+    '📊 Thống kê số buổi điểm danh và hạn thẻ tập của tôi',
+    '🥋 Xem hồ sơ Passport và nhận xét gần nhất từ HLV của tôi',
+    '📅 Lịch các lớp học đang mở tại phòng tập tuần này',
   ]
 })
 
@@ -186,13 +186,13 @@ onMounted(fetchStatus)
 </script>
 
 <template>
-  <!-- Floating Widget Container -->
-  <div class="fixed bottom-5 right-5 z-50 print:hidden font-sans">
+  <!-- Floating Widget Container (positioned above Mobile Bottom Nav on < lg screens) -->
+  <div class="fixed bottom-20 lg:bottom-5 right-3 sm:right-5 z-50 print:hidden font-sans">
     <!-- 1. Floating Trigger Button (when closed) -->
     <button
       v-if="!isOpen"
       @click="isOpen = true"
-      class="group flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white rounded-full shadow-2xl transition-all duration-300 hover:scale-105 border border-purple-400/40"
+      class="group flex items-center gap-2 sm:gap-2.5 px-3.5 sm:px-4 py-2.5 sm:py-3 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white rounded-full shadow-2xl transition-all duration-300 hover:scale-105 border border-purple-400/40"
     >
       <div class="relative">
         <Sparkles :size="18" class="animate-pulse" />
@@ -207,7 +207,7 @@ onMounted(fetchStatus)
     <!-- 2. Expanded Chat Window (when open) -->
     <div
       v-else
-      class="w-[94vw] sm:w-[430px] h-[600px] max-h-[85vh] bg-[#141418] border border-[#2a2a32] rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-6 duration-200"
+      class="w-[calc(100vw-1.5rem)] sm:w-[430px] h-[calc(100dvh-6.5rem)] sm:h-[600px] max-h-[82dvh] bg-[#141418] border border-[#2a2a32] rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-6 duration-200"
     >
       <!-- Chat Header -->
       <div class="px-5 py-3.5 bg-[#18181f] border-b border-[#282830] flex items-center justify-between shrink-0">

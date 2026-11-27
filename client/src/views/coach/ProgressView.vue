@@ -131,13 +131,13 @@ onMounted(fetchAthletes)
 <template>
   <div class="space-y-6">
     <!-- Header -->
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="text-white text-xl font-semibold flex items-center gap-2">
-          <Award class="text-blue-500" :size="22" />
+        <h2 class="text-white text-lg sm:text-xl font-semibold flex items-center gap-2">
+          <Award class="text-blue-500 shrink-0" :size="22" />
           Athlete Progress & Skill Tracking
         </h2>
-        <p class="text-gray-400 text-sm mt-0.5">
+        <p class="text-gray-400 text-xs sm:text-sm mt-0.5">
           Search athletes, inspect passport & combat credentials, and evaluate development milestones
         </p>
       </div>
@@ -152,9 +152,9 @@ onMounted(fetchAthletes)
     </div>
 
     <!-- Main Grid -->
-    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
-      <!-- Left: Athlete Search & Selector List -->
-      <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-4 flex flex-col h-[700px]">
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6">
+      <!-- Left: Athlete Search & Selector List (Compact on mobile, full 700px on desktop) -->
+      <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-4 flex flex-col max-h-72 xl:max-h-none xl:h-[700px]">
         <!-- Search Input -->
         <div class="relative mb-3">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" :size="15" />
@@ -248,7 +248,7 @@ onMounted(fetchAthletes)
       </div>
 
       <!-- Right: Detailed Progress Dossier & Log -->
-      <div class="xl:col-span-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-6 flex flex-col h-[700px]">
+      <div class="xl:col-span-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-4 sm:p-6 flex flex-col min-h-[450px] xl:h-[700px]">
         <div v-if="!selectedAthlete" class="flex-1 flex flex-col items-center justify-center text-gray-500 text-sm">
           <User :size="40" class="text-gray-600 mb-3" />
           <p class="font-medium text-gray-400">Select an athlete from the left list</p>

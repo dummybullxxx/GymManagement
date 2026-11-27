@@ -63,8 +63,8 @@ const formatDate = (d) => new Date(d).toLocaleDateString()
     </div>
 
     <!-- Filters -->
-    <div class="flex gap-3">
-      <div class="relative flex-1 max-w-sm">
+    <div class="flex flex-wrap gap-3">
+      <div class="relative flex-1 min-w-48 max-w-sm">
         <Search class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" :size="15" />
         <input
           v-model="search"
@@ -88,9 +88,9 @@ const formatDate = (d) => new Date(d).toLocaleDateString()
     </div>
 
     <!-- Table -->
-    <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
+    <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-x-auto">
       <div v-if="loading" class="text-center py-12 text-gray-500">Loading users…</div>
-      <table v-else class="w-full">
+      <table v-else class="w-full min-w-[640px]">
         <thead>
           <tr class="border-b border-[#2a2a2a]">
             <th class="text-left text-gray-400 text-xs font-medium uppercase tracking-wide px-5 py-3">Name</th>

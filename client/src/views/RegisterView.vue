@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth.js'
 import { Dumbbell } from 'lucide-vue-next'
@@ -14,8 +14,29 @@ const password = ref('')
 const confirm = ref('')
 const role = ref('athlete')
 const phone = ref('')
+const dateOfBirth = ref('')
 const error = ref('')
 const loading = ref(false)
+
+const maxDobDate = computed(() => {
+  const d = new Date()
+  d.setFullYear(d.getFullYear() - 4)
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd}`
+})
+
+function getAgeFromDob(dobStr) {
+  if (!dobStr) return null
+  const today = new Date()
+  const birthDate = new Date(dobStr)
+  if (Number.isNaN(birthDate.getTime())) return null
+  let age = today.getFullYear() - birthDate.getFullYear()
+  const m = today.getMonth() - birthDate.getMonth()
+  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) age--
+  return age
+}
 
 const SPORTS = ['BJJ', 'Muay Thai', 'Boxing', 'MMA', 'Wrestling', 'Kickboxing', 'Judo']
 const selectedSports = ref([])
@@ -28,6 +49,17 @@ function toggleSport(sport) {
 
 async function submit() {
   error.value = ''
+  if (phone.value && !/^\d+$/.test(phone.value.trim())) {
+    error.value = 'Phone number must contain numbers only'
+    return
+  }
+  if (dateOfBirth.value) {
+    const age = getAgeFromDob(dateOfBirth.value)
+    if (age === null || age <= 3) {
+      error.value = 'User must be older than 3 years old'
+      return
+    }
+  }
   if (password.value !== confirm.value) {
     error.value = 'Passwords do not match'
     return
@@ -44,6 +76,7 @@ async function submit() {
       password: password.value,
       role: role.value,
       phone: phone.value || undefined,
+      dateOfBirth: dateOfBirth.value || undefined,
       sports: selectedSports.value,
     })
     auth.user = data.user
@@ -103,7 +136,22 @@ async function submit() {
           <input
             v-model="phone"
             type="tel"
-            placeholder="+1 234 567 8900"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            @input="phone = phone.replace(/\D/g, '')"
+            placeholder="0901234567"
+            class="w-full bg-[#222222] border border-[#333] text-white rounded-lg px-4 py-2.5 text-sm
+                   placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition"
+          />
+        </div>
+
+        <div>
+          <label class="block text-gray-400 text-xs font-medium mb-1.5 uppercase tracking-wide">Date of Birth</label>
+          <input
+            v-model="dateOfBirth"
+            type="date"
+            required
+            :max="maxDobDate"
             class="w-full bg-[#222222] border border-[#333] text-white rounded-lg px-4 py-2.5 text-sm
                    placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition"
           />

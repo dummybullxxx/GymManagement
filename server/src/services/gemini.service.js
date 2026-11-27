@@ -9,6 +9,15 @@
 const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
+const User = require('../models/User');
+const Class = require('../models/Class');
+const Booking = require('../models/Booking');
+const Attendance = require('../models/Attendance');
+const Subscription = require('../models/Subscription');
+const MembershipPlan = require('../models/MembershipPlan');
+const ProgressRecord = require('../models/ProgressRecord');
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const envPath = path.resolve(__dirname, '../../.env');
 const DEFAULT_GEMINI_MODEL = 'gemini-2.0-flash';
@@ -512,73 +521,505 @@ Respond STRICTLY with a valid JSON object (no markdown code blocks, no backticks
 }
 
 /**
- * Intelligent domain heuristic fallback when Gemini API key is missing or network fails.
+ * Builds a live, role-scoped database context (RAG - Retrieval-Augmented Generation)
+ * from MongoDB so Gemini AI can answer questions about classes, schedules, attendance,
+ * memberships, athlete passports, progress evaluations, and academy KPIs.
+ *
+ * Strictly enforces Role-Based Access Control (RBAC):
+ * - Athletes ONLY see their own personal records + public class schedule & plans.
+ * - Coaches see their classes, class bookings, athlete roster, and progress logs.
+ * - Admins see full academy KPIs, revenue, subscriptions, coaches, and athlete stats.
  */
-function generateHeuristicChatResponse(user, message) {
+async function buildRoleBasedDatabaseContext(user) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86400000);
+  const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000);
+  const fmtDate = (d) => (d ? new Date(d).toISOString().slice(0, 10) : 'N/A');
+
+  const role = user?.role || 'athlete';
+  const userId = user?._id;
+
+  try {
+    // 1. Fetch public academy data (Active Classes & Membership Plans)
+    const [activeClasses, membershipPlans] = await Promise.all([
+      Class.find({ isActive: true }).populate('coach', 'name').lean(),
+      MembershipPlan.find({ isActive: true }).lean(),
+    ]);
+
+    const classesText = activeClasses.length
+      ? activeClasses
+          .map((c) => {
+            const sched = (c.schedule || [])
+              .map((s) => `${DAY_NAMES[s.dayOfWeek] || s.dayOfWeek} ${s.startTime}-${s.endTime}`)
+              .join(', ');
+            return `- ${c.name} [${c.sport} | Level: ${c.level}] | Coach: ${c.coach?.name || 'TBA'} | Room: ${c.location} | Max: ${c.maxCapacity} | Schedule: ${sched || 'TBA'}`;
+          })
+          .join('\n')
+      : 'No active classes currently scheduled.';
+
+    const plansText = membershipPlans.length
+      ? membershipPlans
+          .map((p) => `- ${p.name}: $${p.price} (${p.durationDays} days) — Features: ${(p.features || []).join(', ') || 'Full gym access'}`)
+          .join('\n')
+      : 'No active membership plans listed.';
+
+    let roleSpecificText = '';
+    const structured = {
+      activeClasses,
+      membershipPlans,
+      role,
+    };
+
+    // 2. Role-specific MongoDB queries
+    if (role === 'admin') {
+      const [
+        totalAthletes,
+        activeAthletes,
+        totalCoaches,
+        coachesList,
+        athletesList,
+        activeSubs,
+        expiredSubsCount,
+        todayAttendances,
+        weekAttendanceCount,
+        monthAttendanceCount,
+        totalAttendanceCount,
+        recentAttendances,
+        upcomingBookingsCount,
+      ] = await Promise.all([
+        User.countDocuments({ role: 'athlete' }),
+        User.countDocuments({ role: 'athlete', isActive: true }),
+        User.countDocuments({ role: 'coach', isActive: true }),
+        User.find({ role: 'coach' }).select('name email phone sports isActive').lean(),
+        User.find({ role: 'athlete' })
+          .select('name email phone passportId sports weight weightClass beltRanks isActive createdAt')
+          .sort({ createdAt: -1 })
+          .limit(40)
+          .lean(),
+        Subscription.find({ status: 'active' }).populate('user', 'name email').populate('plan', 'name price').lean(),
+        Subscription.countDocuments({ status: 'expired' }),
+        Attendance.countDocuments({ checkInTime: { $gte: startOfToday } }),
+        Attendance.countDocuments({ checkInTime: { $gte: sevenDaysAgo } }),
+        Attendance.countDocuments({ checkInTime: { $gte: thirtyDaysAgo } }),
+        Attendance.countDocuments(),
+        Attendance.find()
+          .populate('user', 'name passportId')
+          .populate('class', 'name sport')
+          .sort({ checkInTime: -1 })
+          .limit(12)
+          .lean(),
+        Booking.countDocuments({ status: 'confirmed', classDate: { $gte: startOfToday } }),
+      ]);
+
+      const activeRevenue = activeSubs.reduce((sum, s) => sum + (s.plan?.price || 0), 0);
+
+      structured.adminStats = {
+        totalAthletes,
+        activeAthletes,
+        totalCoaches,
+        activeClassesCount: activeClasses.length,
+        todayAttendances,
+        weekAttendanceCount,
+        monthAttendanceCount,
+        totalAttendanceCount,
+        activeSubscriptionsCount: activeSubs.length,
+        expiredSubsCount,
+        activeRevenue,
+        upcomingBookingsCount,
+        coachesList,
+        athletesList,
+        recentAttendances,
+      };
+
+      const coachesSummary = coachesList
+        .map((c) => `- ${c.name} (${c.email}) | Sports: ${(c.sports || []).join(', ') || 'All'} | Active: ${c.isActive}`)
+        .join('\n');
+
+      const athletesSummary = athletesList
+        .map((a) => {
+          const belts = (a.beltRanks || []).map((b) => `${b.sport}:${b.rank}`).join(', ');
+          return `- ${a.name} [${a.passportId || 'No-ID'}] | Sports: ${(a.sports || []).join(', ') || 'None'} | Weight: ${a.weight ? a.weight + 'kg' : 'N/A'} (${a.weightClass || 'N/A'}) | Belts: ${belts || 'None'} | Active: ${a.isActive}`;
+        })
+        .join('\n');
+
+      const subsSummary = activeSubs
+        .slice(0, 20)
+        .map((s) => `- ${s.user?.name || 'Member'}: Plan "${s.plan?.name || 'Plan'}" ($${s.plan?.price || 0}) | Ends: ${fmtDate(s.endDate)} | Payment: ${s.paymentStatus}`)
+        .join('\n');
+
+      const recentCheckinsSummary = recentAttendances
+        .map((a) => `- ${a.user?.name || 'Athlete'} checked into "${a.class?.name || 'Gym'}" (${a.class?.sport || 'General'}) on ${fmtDate(a.checkInTime)} via ${a.checkInMethod}`)
+        .join('\n');
+
+      roleSpecificText = `
+=== ADMIN REAL-TIME ACADEMY DATABASE OVERVIEW ===
+• Total Athletes: ${totalAthletes} (${activeAthletes} active)
+• Active Coaches: ${totalCoaches}
+• Total Active Classes: ${activeClasses.length}
+• Attendance Check-ins: Today = ${todayAttendances} | Last 7 Days = ${weekAttendanceCount} | Last 30 Days = ${monthAttendanceCount} | All-Time = ${totalAttendanceCount}
+• Upcoming Confirmed Bookings: ${upcomingBookingsCount}
+• Subscriptions: ${activeSubs.length} Active | ${expiredSubsCount} Expired | Total Active Subscription Value: $${activeRevenue}
+
+[COACHES ROSTER]
+${coachesSummary || 'No coaches found.'}
+
+[ACTIVE SUBSCRIPTIONS (Top 20)]
+${subsSummary || 'No active subscriptions.'}
+
+[ATHLETES DIRECTORY (Recent 40)]
+${athletesSummary || 'No athletes found.'}
+
+[RECENT CHECK-IN LOGS]
+${recentCheckinsSummary || 'No recent check-ins.'}
+`;
+    } else if (role === 'coach') {
+      const myClasses = activeClasses.filter((c) => String(c.coach?._id || c.coach) === String(userId));
+      const myClassIds = myClasses.map((c) => c._id);
+
+      const [athletesList, recentEvaluations, myClassBookings, todayAttendances] = await Promise.all([
+        User.find({ role: 'athlete', isActive: true })
+          .select('name email phone passportId sports weight weightClass beltRanks trainingTime')
+          .sort({ name: 1 })
+          .limit(50)
+          .lean(),
+        ProgressRecord.find()
+          .populate('user', 'name passportId')
+          .populate('recordedBy', 'name')
+          .sort({ date: -1 })
+          .limit(15)
+          .lean(),
+        Booking.find({ class: { $in: myClassIds }, status: { $in: ['confirmed', 'attended'] } })
+          .populate('user', 'name passportId')
+          .populate('class', 'name sport')
+          .sort({ classDate: -1 })
+          .limit(20)
+          .lean(),
+        Attendance.find({ checkInTime: { $gte: startOfToday } })
+          .populate('user', 'name passportId')
+          .populate('class', 'name sport')
+          .lean(),
+      ]);
+
+      structured.coachStats = {
+        myClasses,
+        athletesList,
+        recentEvaluations,
+        myClassBookings,
+        todayAttendances,
+      };
+
+      const myClassesSummary = myClasses.length
+        ? myClasses
+            .map((c) => {
+              const sched = (c.schedule || []).map((s) => `${DAY_NAMES[s.dayOfWeek]} ${s.startTime}-${s.endTime}`).join(', ');
+              return `- ${c.name} (${c.sport}, Level: ${c.level}) | Schedule: ${sched}`;
+            })
+            .join('\n')
+        : 'You currently have no classes directly assigned to your user ID.';
+
+      const rosterSummary = athletesList
+        .map((a) => {
+          const belts = (a.beltRanks || []).map((b) => `${b.sport}: ${b.rank} (+${b.stripes || 0} stripes)`).join(', ');
+          return `- ${a.name} [${a.passportId || 'No-ID'}] | Sports: ${(a.sports || []).join(', ') || 'None'} | Weight: ${a.weight ? a.weight + 'kg' : 'N/A'} (${a.weightClass || 'General'}) | Belts: ${belts || 'White/Beginner'}`;
+        })
+        .join('\n');
+
+      const evalSummary = recentEvaluations
+        .map((r) => `- Athlete: ${r.user?.name || 'Unknown'} | Sport: ${r.sport} | Level: ${r.level} | Date: ${fmtDate(r.date)} | Coach: ${r.recordedBy?.name || 'Coach'} | Notes: "${r.notes || ''}"`)
+        .join('\n');
+
+      const bookingsSummary = myClassBookings
+        .map((b) => `- ${b.user?.name || 'Athlete'} booked "${b.class?.name || 'Class'}" on ${fmtDate(b.classDate)} [${b.status}]`)
+        .join('\n');
+
+      roleSpecificText = `
+=== COACH REAL-TIME DATABASE RECORDS (Coach: ${user.name}) ===
+• Classes Assigned to You: ${myClasses.length}
+• Active Academy Athletes: ${athletesList.length}
+• Today's Academy Check-ins: ${todayAttendances.length}
+
+[YOUR ASSIGNED CLASSES]
+${myClassesSummary}
+
+[RECENT BOOKINGS IN YOUR CLASSES]
+${bookingsSummary || 'No recent bookings for your classes.'}
+
+[ACADEMY ATHLETE ROSTER (Up to 50)]
+${rosterSummary || 'No athletes found.'}
+
+[RECENT SKILL PROGRESS EVALUATIONS]
+${evalSummary || 'No progress evaluations recorded yet.'}
+`;
+    } else {
+      // Athlete Role: Only fetch this specific athlete's private records
+      const [
+        fullUser,
+        activeSub,
+        myBookings,
+        myAttendances,
+        totalSessions,
+        weekSessions,
+        monthSessions,
+        myProgress,
+      ] = await Promise.all([
+        User.findById(userId).select('-password'),
+        Subscription.findOne({ user: userId, status: 'active' }).populate('plan').sort({ endDate: -1 }).lean(),
+        Booking.find({ user: userId }).populate('class', 'name sport location').sort({ classDate: -1 }).limit(10).lean(),
+        Attendance.find({ user: userId }).populate('class', 'name sport').sort({ checkInTime: -1 }).limit(12).lean(),
+        Attendance.countDocuments({ user: userId }),
+        Attendance.countDocuments({ user: userId, checkInTime: { $gte: sevenDaysAgo } }),
+        Attendance.countDocuments({ user: userId, checkInTime: { $gte: thirtyDaysAgo } }),
+        ProgressRecord.find({ user: userId }).populate('recordedBy', 'name').sort({ date: -1 }).limit(10).lean(),
+      ]);
+
+      const u = fullUser || user;
+      const daysLeft = activeSub?.endDate
+        ? Math.max(0, Math.ceil((new Date(activeSub.endDate) - now) / 86400000))
+        : 0;
+
+      structured.athleteStats = {
+        profile: u,
+        activeSub,
+        daysLeft,
+        totalSessions,
+        weekSessions,
+        monthSessions,
+        myBookings,
+        myAttendances,
+        myProgress,
+      };
+
+      const beltsText = (u.beltRanks || []).length
+        ? u.beltRanks.map((b) => `${b.sport}: ${b.rank} (${b.stripes || 0} stripes)`).join(', ')
+        : 'None recorded yet';
+
+      const subText = activeSub
+        ? `Active Plan: "${activeSub.plan?.name || 'Standard'}" ($${activeSub.plan?.price || 0}) | Valid: ${fmtDate(activeSub.startDate)} to ${fmtDate(activeSub.endDate)} (${daysLeft} days remaining) | Payment: ${activeSub.paymentStatus}`
+        : 'No active membership subscription found.';
+
+      const attendanceText = myAttendances.length
+        ? myAttendances
+            .map((a) => `- ${fmtDate(a.checkInTime)}: Attended "${a.class?.name || 'Open Training'}" (${a.class?.sport || 'Combat'}) via ${a.checkInMethod.toUpperCase()}`)
+            .join('\n')
+        : 'No attendance check-ins recorded yet.';
+
+      const bookingsText = myBookings.length
+        ? myBookings
+            .map((b) => `- ${fmtDate(b.classDate)}: "${b.class?.name || 'Class'}" (${b.class?.sport || 'Combat'}) — Status: ${b.status}`)
+            .join('\n')
+        : 'No class bookings found.';
+
+      const progressText = myProgress.length
+        ? myProgress
+            .map((p) => `- ${fmtDate(p.date)} [${p.sport} — Level: ${p.level}] by Coach ${p.recordedBy?.name || 'Coach'}: "${p.notes || 'Good progress'}"`)
+            .join('\n')
+        : 'No coach skill evaluations recorded yet.';
+
+      roleSpecificText = `
+=== ATHLETE PERSONAL DATABASE DOSSIER (Private to ${u.name}) ===
+• Passport ID: ${u.passportId || 'Not assigned yet'}
+• Full Name: ${u.name} | Email: ${u.email} | Phone: ${u.phone || 'Not set'}
+• Biometrics: Age: ${u.age ?? 'Not set'} | Gender: ${u.gender || 'Not set'} | Height: ${u.height ? u.height + 'cm' : 'Not set'} | Weight: ${u.weight ? u.weight + 'kg' : 'Not set'} | Division: ${u.weightClass || 'Unclassified'} | Blood Type: ${u.bloodType || 'Unknown'}
+• Registered Combat Sports: ${(u.sports || []).join(', ') || 'None'}
+• Current Belt Ranks: ${beltsText}
+• Training Commitment Goal: ${u.trainingTime ? `${u.trainingTime.daysPerWeek || 0} days/week, ${u.trainingTime.hoursPerSession || 0} hrs/session (${u.trainingTime.preferredSchedule || 'Flexible'})` : 'Not set'}
+• Membership Status: ${subText}
+• Attendance Summary: All-Time = ${totalSessions} sessions | Last 7 Days = ${weekSessions} sessions | Last 30 Days = ${monthSessions} sessions
+
+[YOUR RECENT ATTENDANCE CHECK-INS]
+${attendanceText}
+
+[YOUR RECENT & UPCOMING CLASS BOOKINGS]
+${bookingsText}
+
+[YOUR COACH PROGRESS EVALUATIONS & NOTES]
+${progressText}
+`;
+    }
+
+    const fullContextText = `
+=================================================================
+LIVE MONGODB DATABASE SNAPSHOT (Real-Time Academy Data as of ${now.toISOString()})
+=================================================================
+[ACADEMY ACTIVE CLASSES & WEEKLY SCHEDULE]
+${classesText}
+
+[ACADEMY MEMBERSHIP PLANS & PRICING]
+${plansText}
+${roleSpecificText}
+=================================================================
+`;
+
+    return {
+      contextText: fullContextText,
+      structured,
+    };
+  } catch (err) {
+    console.error('Error building database context for AI:', err.message);
+    return {
+      contextText: 'Database context temporarily unavailable.',
+      structured: { activeClasses: [], membershipPlans: [], role },
+    };
+  }
+}
+
+/**
+ * Intelligent domain & database heuristic fallback when Gemini API key is missing or network fails.
+ * Uses real MongoDB data from `dbContext` whenever available!
+ */
+function generateHeuristicChatResponse(user, message, dbContext = null) {
   const q = message.toLowerCase();
   const role = user.role || 'athlete';
   const name = user.name || 'Member';
+  const st = dbContext?.structured || {};
 
   let answer = '';
 
-  if (q.includes('weight') || q.includes('cut') || q.includes('division')) {
-    answer = `**Combat Weight Management Guidelines:**
+  // 1. Check for database-specific queries first using live MongoDB records
+  if (
+    q.includes('lịch') ||
+    q.includes('schedule') ||
+    q.includes('lớp') ||
+    q.includes('class') ||
+    q.includes('mở cửa') ||
+    q.includes('giờ học')
+  ) {
+    const classes = st.activeClasses || [];
+    if (classes.length > 0) {
+      const list = classes
+        .map((c) => {
+          const sched = (c.schedule || [])
+            .map((s) => `${DAY_NAMES[s.dayOfWeek] || s.dayOfWeek} (${s.startTime}-${s.endTime})`)
+            .join(', ');
+          return `- **${c.name}** (${c.sport} · *${c.level}*): HLV **${c.coach?.name || 'TBA'}** — Phòng: ${c.location} — Lịch: ${sched || 'Đang cập nhật'}`;
+        })
+        .join('\n');
+      answer = `📅 **Lịch các lớp học đang hoạt động tại Học viện (${classes.length} lớp):**\n\n${list}`;
+    }
+  } else if (
+    q.includes('điểm danh') ||
+    q.includes('attendance') ||
+    q.includes('check-in') ||
+    q.includes('checkin') ||
+    q.includes('mấy buổi') ||
+    q.includes('bao nhiêu buổi')
+  ) {
+    if (role === 'athlete' && st.athleteStats) {
+      const as = st.athleteStats;
+      const recentList = (as.myAttendances || [])
+        .slice(0, 5)
+        .map((a) => `- **${new Date(a.checkInTime).toLocaleDateString()}**: Lớp *${a.class?.name || 'Tập tự do'}* (${a.class?.sport || 'Combat'}) qua **${a.checkInMethod.toUpperCase()}**`)
+        .join('\n');
+      answer = `📊 **Thống kê điểm danh của ${name} (Dữ liệu trực tiếp từ Database):**\n- **Tổng số buổi tập từ trước đến nay:** ${as.totalSessions} buổi\n- **Trong 7 ngày qua:** ${as.weekSessions} buổi\n- **Trong 30 ngày qua:** ${as.monthSessions} buổi\n\n**Các buổi điểm danh gần nhất:**\n${recentList || '- Chưa có lịch sử điểm danh nào.'}`;
+    } else if (role === 'admin' && st.adminStats) {
+      const adm = st.adminStats;
+      answer = `📊 **Thống kê điểm danh toàn Học viện (Real-time Database):**\n- **Hôm nay:** ${adm.todayAttendances} lượt check-in\n- **7 ngày qua:** ${adm.weekAttendanceCount} lượt\n- **30 ngày qua:** ${adm.monthAttendanceCount} lượt\n- **Tổng tích lũy:** ${adm.totalAttendanceCount} lượt\n- **Số lịch đặt chỗ (Booking) sắp tới:** ${adm.upcomingBookingsCount}`;
+    }
+  } else if (
+    q.includes('gói tập') ||
+    q.includes('thẻ tập') ||
+    q.includes('membership') ||
+    q.includes('subscription') ||
+    q.includes('hết hạn') ||
+    q.includes('bảng giá') ||
+    q.includes('price') ||
+    q.includes('plan')
+  ) {
+    const plansList = (st.membershipPlans || [])
+      .map((p) => `- **${p.name}**: **$${p.price}** (${p.durationDays} ngày) — *${(p.features || []).join(', ')}*`)
+      .join('\n');
+
+    if (role === 'athlete' && st.athleteStats) {
+      const sub = st.athleteStats.activeSub;
+      const subInfo = sub
+        ? `✅ Bạn đang sử dụng gói **${sub.plan?.name || 'Active Plan'}** (Còn **${st.athleteStats.daysLeft} ngày**, hết hạn vào **${new Date(sub.endDate).toLocaleDateString()}**, trạng thái thanh toán: *${sub.paymentStatus}*).`
+        : `⚠️ Hiện tại tài khoản của bạn chưa có gói tập (Subscription) nào đang kích hoạt.`;
+      answer = `💳 **Tình trạng Thẻ tập của bạn:**\n${subInfo}\n\n**Các gói Membership hiện có tại phòng tập:**\n${plansList || '- Đang cập nhật.'}`;
+    } else {
+      answer = `💳 **Danh sách các gói Membership tại Học viện:**\n${plansList || '- Chưa có gói tập nào.'}`;
+    }
+  } else if (
+    q.includes('tiến độ') ||
+    q.includes('nhận xét') ||
+    q.includes('đánh giá') ||
+    q.includes('progress') ||
+    q.includes('cấp đai') ||
+    q.includes('belt') ||
+    q.includes('hồ sơ') ||
+    q.includes('passport')
+  ) {
+    if (role === 'athlete' && st.athleteStats) {
+      const u = st.athleteStats.profile || user;
+      const belts = (u.beltRanks || []).map((b) => `${b.sport}: **${b.rank}** (${b.stripes || 0} vạch)`).join(', ') || 'Chưa cập nhật cấp đai';
+      const evals = (st.athleteStats.myProgress || [])
+        .slice(0, 5)
+        .map((p) => `- **${new Date(p.date).toLocaleDateString()}** [${p.sport} - *${p.level}*] (HLV ${p.recordedBy?.name || 'Coach'}): *"${p.notes || 'Hoàn thành tốt buổi tập'}"*`)
+        .join('\n');
+      answer = `🥋 **Hồ sơ Võ sinh & Đánh giá từ HLV (${u.name} — Mã: ${u.passportId || 'N/A'}):**\n- **Môn võ đăng ký:** ${(u.sports || []).join(', ') || 'Chưa cập nhật'}\n- **Thể trạng:** Cao ${u.height || '—'}cm · Nặng ${u.weight || '—'}kg · Hạng cân: **${u.weightClass || 'Chưa phân hạng'}**\n- **Cấp đai hiện tại:** ${belts}\n\n**Nhận xét & Đánh giá gần nhất từ HLV:**\n${evals || '- Chưa có bản đánh giá kỹ thuật nào từ HLV.'}`;
+    } else if (role === 'coach' && st.coachStats) {
+      const roster = (st.coachStats.athletesList || [])
+        .slice(0, 12)
+        .map((a) => `- **${a.name}** (${a.passportId || 'No-ID'}): ${(a.sports || []).join(', ') || 'Combat'} — ${a.weight ? a.weight + 'kg' : 'N/A'}`)
+        .join('\n');
+      answer = `📋 **Danh sách Võ sinh đang hoạt động (${st.coachStats.athletesList?.length || 0} võ sinh):**\n${roster}`;
+    }
+  } else if (
+    role === 'admin' &&
+    (q.includes('thống kê') || q.includes('báo cáo') || q.includes('bao nhiêu') || q.includes('doanh thu') || q.includes('tổng quan') || q.includes('stats') || q.includes('member'))
+  ) {
+    const adm = st.adminStats || {};
+    answer = `📈 **Báo cáo Quản trị Học viện (Dữ liệu trực tiếp từ MongoDB):**\n- **Tổng số Võ sinh:** ${adm.totalAthletes ?? 0} (${adm.activeAthletes ?? 0} đang hoạt động)\n- **Số Huấn luyện viên (Coaches):** ${adm.totalCoaches ?? 0}\n- **Số Lớp học đang mở:** ${adm.activeClassesCount ?? 0}\n- **Gói tập đang Active:** ${adm.activeSubscriptionsCount ?? 0} gói (Tổng giá trị gói đang chạy: **$${adm.activeRevenue ?? 0}**)\n- **Lượt điểm danh hôm nay:** ${adm.todayAttendances ?? 0} lượt (7 ngày qua: ${adm.weekAttendanceCount ?? 0} lượt · 30 ngày qua: ${adm.monthAttendanceCount ?? 0} lượt)`;
+  }
+
+  // 2. If not matched by specific DB heuristic above, use domain combat knowledge
+  if (!answer) {
+    if (q.includes('weight') || q.includes('cut') || q.includes('division') || q.includes('ép cân')) {
+      answer = `**Combat Weight Management Guidelines:**
 1. **Never dehydrate more than 3-5%** of body weight within 24 hours of weigh-ins to protect neurological and cardiovascular safety.
 2. Focus on a gradual caloric deficit of 300-500 kcal/day starting 4-6 weeks before competition.
 3. Keep sodium and electrolyte intake steady until the final 48 hours; do not crash-starve carbohydrates, as glycogen depletion impairs anaerobic power during rounds.
 4. Always rehydrate with an oral electrolyte solution (sodium, potassium, glucose) immediately after weighing in.`;
-  } else if (q.includes('recovery') || q.includes('sore') || q.includes('rest')) {
-    answer = `**Post-Training Recovery Protocol:**
+    } else if (q.includes('recovery') || q.includes('sore') || q.includes('rest') || q.includes('phục hồi') || q.includes('đau cơ')) {
+      answer = `**Post-Training Recovery Protocol:**
 - **First 30 minutes:** Rehydrate with 500-750ml water containing electrolytes + 25-30g fast-digesting protein.
 - **Active recovery:** 10-15 minutes of dynamic foam rolling targeting hip flexors, latissimus dorsi, and thoracic spine.
 - **Sleep hygiene:** Target 8 hours of deep sleep. Human Growth Hormone (HGH) release peaks during slow-wave sleep.
 - **Inflammation management:** Contrast showers (3 min warm / 1 min cool) or light aerobic flow to flush metabolic waste without stressing the nervous system.`;
-  } else if (q.includes('bjj') || q.includes('jiu jitsu') || q.includes('guard') || q.includes('submiss')) {
-    answer = `**Brazilian Jiu-Jitsu Tactical Focus:**
+    } else if (q.includes('bjj') || q.includes('jiu jitsu') || q.includes('guard') || q.includes('submiss')) {
+      answer = `**Brazilian Jiu-Jitsu Tactical Focus:**
 - **Frames over muscle:** In bottom positions, establish structural bone frames (forearms across hips/neck) rather than pressing with arm strength.
 - **Hip mobility:** Guard retention depends on hip relocation (shrimping and leg pummeling) before your opponent settles their weight.
 - **Active toes:** When on top in side control or mount, drive forward off live toes rather than sitting flat on your heels.`;
-  } else if (q.includes('muay thai') || q.includes('kick') || q.includes('boxing') || q.includes('punch')) {
-    answer = `**Striking Fundamentals & Safety:**
+    } else if (q.includes('muay thai') || q.includes('kick') || q.includes('boxing') || q.includes('punch')) {
+      answer = `**Striking Fundamentals & Safety:**
 - **Stance & Balance:** Never cross your feet while advancing or retreating; maintain a solid 50/50 or 60/40 weight distribution.
 - **Head movement & return:** Always return hands to guard position after throwing combinations—punches land when hands drop on recoil.
 - **Shin conditioning:** Heavy bag kicking with proper hip rotation and conditioning bone density through progressive repetition, not traumatic impacts.`;
-  } else if (q.includes('churn') || q.includes('retention') || q.includes('member') || role === 'admin') {
-    answer = `**Gym Operations & Retention Insight:**
-- **The Critical First 30 Days:** 65% of member drop-offs happen if an athlete does not attend at least 6 sessions in their first month.
-- **Engagement Strategy:** Use automated check-in triggers to flag yellow/red at-risk members who have stopped attending for 10+ days.
-- **Community:** Host open-mat sparring sessions or belt promotion ceremonies to foster social bonds between members and coaches.`;
-  } else if (q.includes('drill') || q.includes('class') || q.includes('coach') || role === 'coach') {
-    answer = `**Coaching & Class Structure Methodology:**
-- **Warm-up (10-15 min):** Sport-specific movement patterns (shrimping, technical standups, shadowboxing, neck mobility).
-- **Technique Instruction (20 min):** Max 2-3 chained movements. Demonstrate 3 times from different angles before partner drilling.
-- **Positional Sparring (15 min):** Specific scenario rounds (e.g. start inside closed guard: bottom sweeps/submits, top passes).
-- **Cool-down & Review (10 min):** Highlighting key technical details and injury prevention.`;
-  } else {
-    answer = `Hello ${name}! As your **GymPro & Combat Academy AI Advisor**, I can assist you with:
-- **Athletic Performance & Nutrition:** Pre-workout fueling, tournament weight cut safety, and recovery protocols.
-- **Combat Sports Technique:** Fundamentals and tactics for BJJ, Muay Thai, Boxing, MMA, and Wrestling.
-- **Coaching & Operations:** Lesson structuring, sparring safety rules, and gym member retention strategies.
-
-Feel free to ask any specific question regarding your training, classes, or academy operations!`;
+    } else {
+      answer = `Xin chào **${name}**! Tôi là **Trợ lý AI GymPro & Combat Academy** (đã kết nối trực tiếp với **Cơ sở dữ liệu MongoDB** theo phân quyền **${role.toUpperCase()}** của bạn).\n\nBạn có thể hỏi tôi trực tiếp về dữ liệu phòng tập hoặc kiến thức võ thuật:\n- 📅 *"Lịch các lớp học hiện tại của phòng tập?"*\n- 📊 *"Thống kê số buổi điểm danh và thẻ tập của tôi?"*\n- 🥋 *"Hồ sơ Passport và nhận xét gần nhất của HLV dành cho tôi?"*\n- 🥗 *"Chế độ dinh dưỡng và phục hồi sau khi sparring cường độ cao?"*`;
+    }
   }
 
   return {
     answer,
-    engine: 'Intelligent Combat Knowledge Base (Offline Fallback)',
+    engine: 'GymPro Database-Connected Knowledge Engine (RAG)',
     timestamp: new Date().toISOString(),
   };
 }
 
 /**
  * Universal Gemini Q&A Chat for any user role (Admin, Coach, Athlete).
- * Supports multi-turn conversation and role-contextualized advice.
+ * Retrieves live Role-Based Database Context (RAG) from MongoDB before querying Gemini.
  */
 async function askGemini({ user, message, history = [] }) {
   const { apiKey, model, isConfigured } = getGeminiConfig();
 
+  // 1. Fetch live role-scoped MongoDB context (RAG)
+  const dbContext = await buildRoleBasedDatabaseContext(user);
+
   if (!isConfigured) {
-    return generateHeuristicChatResponse(user, message);
+    return generateHeuristicChatResponse(user, message, dbContext);
   }
 
   const role = user.role || 'athlete';
@@ -586,22 +1027,25 @@ async function askGemini({ user, message, history = [] }) {
 
   let roleContext = '';
   if (role === 'admin') {
-    roleContext = `The user is an ACADEMY ADMINISTRATOR (${name}). Provide operational insights, member retention strategies, facility safety guidelines, combat sport class scheduling advice, and business optimization.`;
+    roleContext = `The user is an ACADEMY ADMINISTRATOR (${name}). You have full read access to the Academy's live MongoDB KPIs, member counts, revenue, active subscriptions, class schedules, and attendance logs provided below.`;
   } else if (role === 'coach') {
-    roleContext = `The user is a COMBAT SPORTS COACH (${name}). Provide training drill structures, progressive overload principles, sparring safety matchmaking tips, curriculum ideas, and fighter mental preparation.`;
+    roleContext = `The user is a COMBAT SPORTS COACH (${name}). You have read access to the Coach's assigned classes, class bookings, the academy's athlete roster, belt ranks, and skill progress evaluations provided below.`;
   } else {
-    roleContext = `The user is an ATHLETE / GYM MEMBER (${name}). Their registered sports: ${user.sports?.join(', ') || 'Combat Sports / Martial Arts'}. Weight: ${user.weight ? `${user.weight}kg` : 'Not specified'}. Division: ${user.weightClass || 'General'}. Provide practical technical tips, recovery protocols, nutrition, workout advice, and injury prevention tailored to combat sports.`;
+    roleContext = `The user is an ATHLETE / GYM MEMBER (${name}). You have read access to this athlete's personal Passport dossier, biometrics, belt ranks, active membership subscription, class bookings, attendance check-in history, and coach evaluation notes, plus the academy's public class schedule and membership plans provided below.`;
   }
 
   const systemInstruction = `
 You are the elite AI Assistant for "GymPro & Combat Academy", a state-of-the-art martial arts and athletics facility specializing in BJJ, Muay Thai, Boxing, MMA, Wrestling, and functional conditioning.
 ${roleContext}
 
+${dbContext.contextText}
+
 Guidelines:
-1. Always be concise, encouraging, authoritative, and scientifically accurate.
-2. Structure answers clearly with bullet points, bold key terms, and numbered steps where appropriate.
-3. Prioritize athlete safety, joint longevity, and correct technical form.
-4. Keep responses focused on martial arts, fitness, sports science, gym operations, and health.
+1. **Use Real Database Facts**: Whenever the user asks about schedules, classes, prices, membership status, attendance count, check-ins, bookings, belt ranks, athlete profiles, coach evaluations, or gym statistics, ALWAYS answer using the exact real-time numbers, dates, and names from the LIVE MONGODB DATABASE SNAPSHOT above. Do not invent fake data if the answer is in the snapshot.
+2. **Respect Role Privacy (RBAC)**: If an athlete asks for another member's private data not in the snapshot, politely explain that for privacy reasons you only have access to their personal athlete dossier and public gym schedules.
+3. **Language Matching**: Respond in the same language the user uses (if they ask in Vietnamese, respond naturally in Vietnamese; if English, respond in English).
+4. **Formatting**: Structure answers clearly with bullet points, bold key terms, and concise explanations.
+5. **Sports Science & Combat Expertise**: Combine database facts with authoritative martial arts coaching, recovery science, and nutrition advice when helpful.
 `;
 
   try {
@@ -630,8 +1074,8 @@ Guidelines:
       },
       contents,
       generationConfig: {
-        temperature: 0.6,
-        maxOutputTokens: 1000,
+        temperature: 0.4,
+        maxOutputTokens: 1200,
       },
     });
 
@@ -639,17 +1083,17 @@ Guidelines:
       console.warn(`Gemini API Error (HTTP ${response.status}):`, data?.error?.message || response.statusText);
       const googleErrorMsg = data?.error?.message || `HTTP ${response.status}: ${response.statusText}`;
 
-      // If it's a transient high-demand / capacity issue, seamlessly answer via Combat Knowledge Base
+      // If it's a transient high-demand / capacity issue, seamlessly answer via Database-Connected Heuristic Engine
       if (
         response.status === 503 ||
         response.status === 429 ||
         googleErrorMsg.includes('high demand') ||
         googleErrorMsg.includes('spikes in demand')
       ) {
-        const fallback = generateHeuristicChatResponse(user, message);
+        const fallback = generateHeuristicChatResponse(user, message, dbContext);
         return {
-          answer: `${fallback.answer}\n\n> ℹ️ *(Google Gemini Cloud is currently experiencing a peak demand spike; automatically answered via GymPro Combat Sports Knowledge Engine.)*`,
-          engine: 'GymPro Intelligent Combat Knowledge Base (High-Demand Fallback)',
+          answer: `${fallback.answer}\n\n> ℹ️ *(Google Gemini Cloud đang có lượng truy cập cao; câu trả lời được trích xuất trực tiếp từ Cơ sở dữ liệu MongoDB của GymPro.)*`,
+          engine: 'GymPro Database RAG Engine (High-Demand Fallback)',
           timestamp: new Date().toISOString(),
         };
       }
@@ -665,19 +1109,19 @@ Guidelines:
     const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
     if (!answer) {
-      return generateHeuristicChatResponse(user, message);
+      return generateHeuristicChatResponse(user, message, dbContext);
     }
 
     return {
       answer: answer.trim(),
-      engine: `Gemini AI (${modelUsed})`,
+      engine: `Gemini AI + MongoDB RAG (${modelUsed})`,
       timestamp: new Date().toISOString(),
     };
   } catch (err) {
     console.error('Error connecting to Gemini API:', err.message);
     return {
-      answer: `⚠️ **Network Error connecting to Google Gemini:**\n${err.message}\n\nFalling back to local knowledge base:\n\n${generateHeuristicChatResponse(user, message).answer}`,
-      engine: 'Intelligent Combat Knowledge Base (Network Fallback)',
+      answer: `⚠️ **Network Error connecting to Google Gemini:**\n${err.message}\n\nFalling back to local database engine:\n\n${generateHeuristicChatResponse(user, message, dbContext).answer}`,
+      engine: 'GymPro Database RAG Engine (Network Fallback)',
       timestamp: new Date().toISOString(),
     };
   }
@@ -690,6 +1134,7 @@ module.exports = {
   testGeminiConnection,
   generateGeminiRecoveryAdvice,
   generateHeuristicRecoveryAdvice,
+  buildRoleBasedDatabaseContext,
   askGemini,
   generateHeuristicChatResponse,
 };

@@ -61,9 +61,9 @@ onMounted(load)
       </button>
     </div>
 
-    <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
+    <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-x-auto">
       <div v-if="loading" class="text-center py-12 text-gray-500">Loading…</div>
-      <table v-else class="w-full">
+      <table v-else class="w-full min-w-[600px]">
         <thead>
           <tr class="border-b border-[#2a2a2a]">
             <th class="text-left text-gray-400 text-xs font-medium uppercase tracking-wide px-5 py-3">Athlete</th>

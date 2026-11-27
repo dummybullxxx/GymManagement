@@ -1,0 +1,18 @@
+{
+  "name": "GymPro — Combat Sports Management",
+  "short_name": "GymPro",
+  "description": "Gym & Combat Sports Academy Management with Dynamic Anti-Fraud TOTP QR & Gemini AI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

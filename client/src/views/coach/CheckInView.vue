@@ -67,8 +67,15 @@ async function startScanner() {
   const { Html5QrcodeScanner } = await import('html5-qrcode')
   scanner = new Html5QrcodeScanner('qr-reader', {
     fps: 12,
-    qrbox: { width: 250, height: 250 },
+    qrbox: (viewfinderWidth, viewfinderHeight) => {
+      const minEdge = Math.min(viewfinderWidth, viewfinderHeight)
+      const size = Math.max(180, Math.min(250, Math.floor(minEdge * 0.75)))
+      return { width: size, height: size }
+    },
     rememberLastUsedCamera: true,
+    videoConstraints: {
+      facingMode: { ideal: 'environment' },
+    },
   })
   scanner.render(onScanSuccess, () => {})
 }

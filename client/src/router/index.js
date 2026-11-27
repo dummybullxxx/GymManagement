@@ -27,9 +27,6 @@ const routes = [
   { path: '/athlete/ai-advisor', component: () => import('../views/athlete/AiRecoveryView.vue'), meta: { role: 'athlete' } },
   { path: '/athlete/qrcode', component: () => import('../views/athlete/QrCodeView.vue'), meta: { role: 'athlete' } },
 
-  // Universal Gemini AI Assistant for all authenticated roles
-  { path: '/assistant', component: () => import('../views/AiAssistantView.vue') },
-
   { path: '/:pathMatch(.*)*', redirect: '/login' },
 ]
 

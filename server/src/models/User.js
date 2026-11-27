@@ -33,7 +33,7 @@ const trainingTimeSchema = new mongoose.Schema(
 const emergencyContactSchema = new mongoose.Schema(
   {
     name: { type: String, trim: true },
-    phone: { type: String, trim: true },
+    phone: { type: String, match: [/^\d*$/, 'Emergency phone number must contain numbers only'], trim: true },
     relationship: { type: String, trim: true },
   },
   { _id: false }
@@ -45,8 +45,25 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ['admin', 'coach', 'athlete'], default: 'athlete' },
-    phone: { type: String, trim: true },
-    dateOfBirth: { type: Date },
+    phone: { type: String, match: [/^\d*$/, 'Phone number must contain numbers only'], trim: true },
+    dateOfBirth: {
+      type: Date,
+      validate: {
+        validator: function (value) {
+          if (!value) return true;
+          const today = new Date();
+          const birthDate = new Date(value);
+          if (Number.isNaN(birthDate.getTime())) return false;
+          let age = today.getFullYear() - birthDate.getFullYear();
+          const m = today.getMonth() - birthDate.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+            age--;
+          }
+          return age > 3;
+        },
+        message: 'User must be older than 3 years old',
+      },
+    },
     gender: {
       type: String,
       enum: ['male', 'female', 'other', 'unspecified'],
