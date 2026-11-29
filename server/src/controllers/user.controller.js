@@ -56,6 +56,10 @@ exports.updateUser = async (req, res) => {
       return res.status(403).json({ message: 'Access denied: You can only edit your own profile' });
     }
 
+    if (String(req.user._id) === String(req.params.id) && req.body.isActive === false) {
+      return res.status(400).json({ message: 'You cannot deactivate your own account' });
+    }
+
     const allowed = [
       'name', 'phone', 'dateOfBirth', 'gender', 'sports', 'profilePicture',
       'height', 'weight', 'weightClass', 'bloodType', 'bio', 'trainingTime',
@@ -149,6 +153,9 @@ exports.updateMyPassport = async (req, res) => {
 
 exports.deactivateUser = async (req, res) => {
   try {
+    if (String(req.user._id) === String(req.params.id)) {
+      return res.status(400).json({ message: 'You cannot deactivate your own account' });
+    }
     const user = await User.findByIdAndUpdate(req.params.id, { isActive: false }, { new: true });
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json({ message: 'User deactivated', user });

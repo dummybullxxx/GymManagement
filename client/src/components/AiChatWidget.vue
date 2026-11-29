@@ -26,7 +26,7 @@ const keyFeedback = ref({ type: '', message: '' })
 const messages = ref([
   {
     role: 'model',
-    text: `Hello ${auth.user?.name || 'there'}! I am your **GymPro & Combat Academy AI Assistant**, powered by **Gemini AI**.\n\nHow can I help you today with your training, drills, recovery, or gym operations?`,
+    text: `Hello ${auth.user?.name || 'there'}! I am your **FightHub & Combat Academy AI Assistant**, powered by **Gemini AI**.\n\nHow can I help you today with your training, drills, recovery, or gym operations?`,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   },
 ])

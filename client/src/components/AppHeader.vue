@@ -37,7 +37,7 @@ async function handleLogout() {
       <!-- Mobile Brand Badge -->
       <div class="flex lg:hidden items-center gap-1.5 pr-2 border-r border-[#2a2a2a] shrink-0">
         <Dumbbell class="text-blue-500" :size="18" />
-        <span class="text-white font-bold text-sm tracking-tight">GymPro</span>
+        <span class="text-white font-bold text-sm tracking-tight">FightHub</span>
       </div>
 
       <h1 class="text-white font-semibold text-sm sm:text-base truncate">{{ pageTitle }}</h1>

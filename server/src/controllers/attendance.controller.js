@@ -4,6 +4,24 @@ const User = require('../models/User');
 const Subscription = require('../models/Subscription');
 const { verifyDynamicQrToken } = require('../utils/qrToken');
 
+// Covers both UTC YYYY-MM-DD bookings (from ISO date strings) and local-timezone midnight bookings
+const getTodayBookingWindow = () => {
+  const now = new Date();
+  const localStart = new Date(now);
+  localStart.setHours(0, 0, 0, 0);
+  const localEnd = new Date(localStart);
+  localEnd.setDate(localEnd.getDate() + 1);
+
+  const utcStart = new Date(now.toISOString().slice(0, 10));
+  const utcEnd = new Date(utcStart);
+  utcEnd.setUTCDate(utcEnd.getUTCDate() + 1);
+
+  return {
+    $gte: new Date(Math.min(localStart.getTime(), utcStart.getTime())),
+    $lt: new Date(Math.max(localEnd.getTime(), utcEnd.getTime())),
+  };
+};
+
 // QR check-in: athlete scans their QR code at the gym (or coach scans on their behalf)
 // Supports both Anti-Fraud Dynamic TOTP tokens and legacy static tokens
 exports.qrCheckIn = async (req, res) => {
@@ -51,15 +69,10 @@ exports.qrCheckIn = async (req, res) => {
 
     let booking = null;
     if (classId) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-
       booking = await Booking.findOne({
         user: user._id,
         class: classId,
-        classDate: { $gte: today, $lt: tomorrow },
+        classDate: getTodayBookingWindow(),
         status: 'confirmed',
       });
 
@@ -116,13 +129,8 @@ exports.manualCheckIn = async (req, res) => {
 
     let booking = null;
     if (classId) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-
       booking = await Booking.findOneAndUpdate(
-        { user: userId, class: classId, classDate: { $gte: today, $lt: tomorrow }, status: 'confirmed' },
+        { user: userId, class: classId, classDate: getTodayBookingWindow(), status: 'confirmed' },
         { status: 'attended' },
         { new: true }
       );

@@ -2,6 +2,10 @@
 import { ref, onMounted, computed } from 'vue'
 import { Search, UserX, UserCheck, RefreshCw } from 'lucide-vue-next'
 import api from '../../api/index.js'
+import { useAuthStore } from '../../stores/auth.js'
+
+const auth = useAuthStore()
+const isSelf = (u) => String(u._id) === String(auth.user?._id)
 
 const users = ref([])
 const total = ref(0)
@@ -29,6 +33,7 @@ async function load() {
 }
 
 async function toggleActive(user) {
+  if (isSelf(user) && user.isActive) return
   try {
     if (user.isActive) {
       await api.delete(`/users/${user._id}`)
@@ -109,6 +114,7 @@ const formatDate = (d) => new Date(d).toLocaleDateString()
                   {{ u.name[0]?.toUpperCase() }}
                 </div>
                 <span class="text-white text-sm font-medium">{{ u.name }}</span>
+                <span v-if="isSelf(u)" class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-medium">You</span>
               </div>
             </td>
             <td class="px-5 py-3.5 text-gray-400 text-sm">{{ u.email }}</td>
@@ -123,7 +129,9 @@ const formatDate = (d) => new Date(d).toLocaleDateString()
             </td>
             <td class="px-5 py-3.5 text-gray-500 text-sm">{{ formatDate(u.createdAt) }}</td>
             <td class="px-5 py-3.5">
+              <span v-if="isSelf(u)" class="text-xs text-gray-500 italic px-2.5 py-1.5">Current account</span>
               <button
+                v-else
                 @click="toggleActive(u)"
                 class="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg transition-colors"
                 :class="u.isActive

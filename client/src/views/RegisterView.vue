@@ -100,7 +100,7 @@ async function submit() {
         <div class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center">
           <Dumbbell class="text-white" :size="20" />
         </div>
-        <span class="text-white font-bold text-xl tracking-tight">GymPro</span>
+        <span class="text-white font-bold text-xl tracking-tight">FightHub</span>
       </div>
 
       <h1 class="text-white text-2xl font-semibold mb-1">Create account</h1>

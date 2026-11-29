@@ -76,7 +76,7 @@ const initials = computed(() => auth.user?.name?.[0]?.toUpperCase() ?? '?')
   <aside class="hidden lg:flex w-64 bg-[#111111] border-r border-[#2a2a2a] flex-col shrink-0 print:hidden">
     <div class="h-16 flex items-center px-6 border-b border-[#2a2a2a] gap-2">
       <Dumbbell class="text-blue-500" :size="22" />
-      <span class="text-white font-bold text-lg tracking-tight">GymPro</span>
+      <span class="text-white font-bold text-lg tracking-tight">FightHub</span>
     </div>
 
     <nav class="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
@@ -122,7 +122,7 @@ const initials = computed(() => auth.user?.name?.[0]?.toUpperCase() ?? '?')
         <div class="h-14 flex items-center justify-between px-5 border-b border-[#2a2a2a]">
           <div class="flex items-center gap-2">
             <Dumbbell class="text-blue-500" :size="20" />
-            <span class="text-white font-bold text-base tracking-tight">GymPro</span>
+            <span class="text-white font-bold text-base tracking-tight">FightHub</span>
           </div>
           <button
             @click="emit('close')"

@@ -208,7 +208,7 @@ async function callGeminiWithAutoFallback(apiKey, initialModel, requestBody) {
     candidatePool = [preferred, 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
   }
 
-  const uniqueModels = [...new Set(candidatePool)];
+  const uniqueModels = [...new Set(candidatePool)].slice(0, 3);
   let lastResult = null;
   let encounteredDemandSpike = false;
 
@@ -219,6 +219,7 @@ async function callGeminiWithAutoFallback(apiKey, initialModel, requestBody) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(12000),
       });
       const data = await response.json();
       lastResult = { response, data, modelUsed: modelToUse };
@@ -997,13 +998,13 @@ function generateHeuristicChatResponse(user, message, dbContext = null) {
 - **Head movement & return:** Always return hands to guard position after throwing combinations—punches land when hands drop on recoil.
 - **Shin conditioning:** Heavy bag kicking with proper hip rotation and conditioning bone density through progressive repetition, not traumatic impacts.`;
     } else {
-      answer = `Xin chào **${name}**! Tôi là **Trợ lý AI GymPro & Combat Academy** (đã kết nối trực tiếp với **Cơ sở dữ liệu MongoDB** theo phân quyền **${role.toUpperCase()}** của bạn).\n\nBạn có thể hỏi tôi trực tiếp về dữ liệu phòng tập hoặc kiến thức võ thuật:\n- 📅 *"Lịch các lớp học hiện tại của phòng tập?"*\n- 📊 *"Thống kê số buổi điểm danh và thẻ tập của tôi?"*\n- 🥋 *"Hồ sơ Passport và nhận xét gần nhất của HLV dành cho tôi?"*\n- 🥗 *"Chế độ dinh dưỡng và phục hồi sau khi sparring cường độ cao?"*`;
+      answer = `Xin chào **${name}**! Tôi là **Trợ lý AI FightHub & Combat Academy** (đã kết nối trực tiếp với **Cơ sở dữ liệu MongoDB** theo phân quyền **${role.toUpperCase()}** của bạn).\n\nBạn có thể hỏi tôi trực tiếp về dữ liệu phòng tập hoặc kiến thức võ thuật:\n- 📅 *"Lịch các lớp học hiện tại của phòng tập?"*\n- 📊 *"Thống kê số buổi điểm danh và thẻ tập của tôi?"*\n- 🥋 *"Hồ sơ Passport và nhận xét gần nhất của HLV dành cho tôi?"*\n- 🥗 *"Chế độ dinh dưỡng và phục hồi sau khi sparring cường độ cao?"*`;
     }
   }
 
   return {
     answer,
-    engine: 'GymPro Database-Connected Knowledge Engine (RAG)',
+    engine: 'FightHub Database-Connected Knowledge Engine (RAG)',
     timestamp: new Date().toISOString(),
   };
 }
@@ -1035,7 +1036,7 @@ async function askGemini({ user, message, history = [] }) {
   }
 
   const systemInstruction = `
-You are the elite AI Assistant for "GymPro & Combat Academy", a state-of-the-art martial arts and athletics facility specializing in BJJ, Muay Thai, Boxing, MMA, Wrestling, and functional conditioning.
+You are the elite AI Assistant for "FightHub & Combat Academy", a state-of-the-art martial arts and athletics facility specializing in BJJ, Muay Thai, Boxing, MMA, Wrestling, and functional conditioning.
 ${roleContext}
 
 ${dbContext.contextText}
@@ -1092,8 +1093,8 @@ Guidelines:
       ) {
         const fallback = generateHeuristicChatResponse(user, message, dbContext);
         return {
-          answer: `${fallback.answer}\n\n> ℹ️ *(Google Gemini Cloud đang có lượng truy cập cao; câu trả lời được trích xuất trực tiếp từ Cơ sở dữ liệu MongoDB của GymPro.)*`,
-          engine: 'GymPro Database RAG Engine (High-Demand Fallback)',
+          answer: `${fallback.answer}\n\n> ℹ️ *(Google Gemini Cloud đang có lượng truy cập cao; câu trả lời được trích xuất trực tiếp từ Cơ sở dữ liệu MongoDB của FightHub.)*`,
+          engine: 'FightHub Database RAG Engine (High-Demand Fallback)',
           timestamp: new Date().toISOString(),
         };
       }
@@ -1121,7 +1122,7 @@ Guidelines:
     console.error('Error connecting to Gemini API:', err.message);
     return {
       answer: `⚠️ **Network Error connecting to Google Gemini:**\n${err.message}\n\nFalling back to local database engine:\n\n${generateHeuristicChatResponse(user, message, dbContext).answer}`,
-      engine: 'GymPro Database RAG Engine (Network Fallback)',
+      engine: 'FightHub Database RAG Engine (Network Fallback)',
       timestamp: new Date().toISOString(),
     };
   }

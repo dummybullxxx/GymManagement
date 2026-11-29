@@ -1,6 +1,6 @@
 {
-  "name": "GymPro — Combat Sports Management",
-  "short_name": "GymPro",
+  "name": "FightHub — Combat Sports Management",
+  "short_name": "FightHub",
   "description": "Gym & Combat Sports Academy Management with Dynamic Anti-Fraud TOTP QR & Gemini AI",
   "start_url": "/",
   "display": "standalone",
